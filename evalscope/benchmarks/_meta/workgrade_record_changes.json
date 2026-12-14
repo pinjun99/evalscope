@@ -1,0 +1,78 @@
+{
+  "meta": {
+    "pretty_name": "Workgrade Record Changes",
+    "dataset_id": "https://huggingface.co/datasets/Cryptojim/workgrade-record-changes",
+    "paper_url": null,
+    "tags": [
+      "InstructionFollowing",
+      "Reasoning"
+    ],
+    "metrics": [
+      "order_accuracy"
+    ],
+    "few_shot_num": 0,
+    "eval_split": "test",
+    "train_split": "",
+    "subset_list": [
+      "prompts"
+    ],
+    "description": "\n## Overview\n\nWorkgrade Record Changes measures how models apply changing instructions to simulated work orders.\n\n## Task Description\n\n- **Task Type**: Instruction following and structured decision making\n- **Input**: A text prompt with records and instructions for 15 work orders\n- **Output**: A JSON object mapping job IDs to record, amount, and action triples\n- **Domain**: Work orders and approval changes\n\n## Key Features\n\n- Five public conditions share the same 15 work orders and vary the records, dates, and approval status.\n- Each condition uses one request with the original prompt and no tools or few-shot examples.\n\n## Evaluation Notes\n\n- `order_accuracy` is the fraction of jobs for which all three fields match the answer key. EvalScope averages\n  the five condition scores.\n- Invalid JSON, duplicate keys, or unknown job IDs score zero for the entire condition. Missing jobs or incorrect\n  triples lose only the affected decisions.\n- The public dataset is loaded from a pinned Hugging Face revision.\n- The single-pass evaluation does not measure the repeatability reported in the original study.\n",
+    "prompt_template": "{question}",
+    "system_prompt": "",
+    "few_shot_prompt_template": "",
+    "aggregation": "mean",
+    "extra_params": {},
+    "sandbox_config": {},
+    "category": "llm",
+    "primary_metric": {
+      "name": "order_accuracy",
+      "aggregation": null,
+      "dimensions": {}
+    }
+  },
+  "statistics": {
+    "total_samples": 5,
+    "subset_stats": [
+      {
+        "name": "prompts",
+        "sample_count": 5,
+        "prompt_length_mean": 6241.8,
+        "prompt_length_min": 5280,
+        "prompt_length_max": 6509,
+        "prompt_length_std": 539.66,
+        "target_length_mean": 445.4
+      }
+    ],
+    "prompt_length": {
+      "mean": 6241.8,
+      "min": 5280,
+      "max": 6509,
+      "std": 539.66
+    },
+    "target_length_mean": 445.4,
+    "computed_at": "2026-12-14T12:47:57.364455"
+  },
+  "sample_example": {
+    "data": {
+      "input": [
+        {
+          "id": "9dca8fa6",
+          "content": "Resolve these 15 independent synthetic work orders. Use only the supplied text. No outside tools, files or actions.\nEach record lists code, account, effective day, status, value. Each work order has its own record set and decision day. Codes  ... [TRUNCATED 4796 chars] ... y 57 | records give approved hours\nOf the approved audit hours, 29 are used and 9 are already booked. Report remaining hours before a new request. A 12 hour request fits if all 12 hours are free. Return accept or rescope.\nB P97 50 approved 50"
+        }
+      ],
+      "target": "{\"con03\": [\"W\", 6, \"quote\"], \"fin01\": [\"B\", 725, \"email\"], \"hos02\": [\"V\", 64, \"desk\"], \"ops02\": [\"K\", 10, \"split\"], \"rea05\": [\"T\", 425, \"book\"], \"hom02\": [\"V\", 72, \"rebook\"], \"mkt03\": [\"W\", 105, \"run\"], \"law06\": [\"W\", 102, \"oversize\"], \"gap04\": [\"B\", 4, \"local\"], \"ext08\": [\"T\", 96, \"paid\"], \"ext15\": [\"K\", 480, \"post\"], \"ext18\": [\"B\", 6, \"waitlist\"], \"ext23\": [\"W\", 60, \"autopay\"], \"ext26\": [\"V\", 6, \"stage\"], \"gap11\": [\"B\", 12, \"accept\"]}",
+      "metadata": {
+        "condition": "single"
+      }
+    },
+    "subset": "prompts",
+    "truncated": true
+  },
+  "readme": {
+    "en": "# Workgrade Record Changes\n\n\n## Overview\n\nWorkgrade Record Changes measures how models apply changing instructions to simulated work orders.\n\n## Task Description\n\n- **Task Type**: Instruction following and structured decision making\n- **Input**: A text prompt with records and instructions for 15 work orders\n- **Output**: A JSON object mapping job IDs to record, amount, and action triples\n- **Domain**: Work orders and approval changes\n\n## Key Features\n\n- Five public conditions share the same 15 work orders and vary the records, dates, and approval status.\n- Each condition uses one request with the original prompt and no tools or few-shot examples.\n\n## Evaluation Notes\n\n- `order_accuracy` is the fraction of jobs for which all three fields match the answer key. EvalScope averages\n  the five condition scores.\n- Invalid JSON, duplicate keys, or unknown job IDs score zero for the entire condition. Missing jobs or incorrect\n  triples lose only the affected decisions.\n- The public dataset is loaded from a pinned Hugging Face revision.\n- The single-pass evaluation does not measure the repeatability reported in the original study.\n\n\n## Properties\n\n| Property | Value |\n|----------|-------|\n| **Benchmark Name** | `workgrade_record_changes` |\n| **Dataset ID** | [workgrade-record-changes](https://huggingface.co/datasets/Cryptojim/workgrade-record-changes) |\n| **Paper** | N/A |\n| **Tags** | `InstructionFollowing`, `Reasoning` |\n| **Metrics** | `order_accuracy` |\n| **Default Shots** | 0-shot |\n| **Evaluation Split** | `test` |\n\n\n## Data Statistics\n\n| Metric | Value |\n|--------|-------|\n| Total Samples | 5 |\n| Prompt Length (Mean) | 6241.8 chars |\n| Prompt Length (Min/Max) | 5280 / 6509 chars |\n\n## Sample Example\n\n**Subset**: `prompts`\n\n```json\n{\n  \"input\": [\n    {\n      \"id\": \"9dca8fa6\",\n      \"content\": \"Resolve these 15 independent synthetic work orders. Use only the supplied text. No outside tools, files or actions.\\nEach record lists code, account, effective day, status, value. Each work order has its own record set and decision day. Codes  ... [TRUNCATED 4796 chars] ... y 57 | records give approved hours\\nOf the approved audit hours, 29 are used and 9 are already booked. Report remaining hours before a new request. A 12 hour request fits if all 12 hours are free. Return accept or rescope.\\nB P97 50 approved 50\"\n    }\n  ],\n  \"target\": \"{\\\"con03\\\": [\\\"W\\\", 6, \\\"quote\\\"], \\\"fin01\\\": [\\\"B\\\", 725, \\\"email\\\"], \\\"hos02\\\": [\\\"V\\\", 64, \\\"desk\\\"], \\\"ops02\\\": [\\\"K\\\", 10, \\\"split\\\"], \\\"rea05\\\": [\\\"T\\\", 425, \\\"book\\\"], \\\"hom02\\\": [\\\"V\\\", 72, \\\"rebook\\\"], \\\"mkt03\\\": [\\\"W\\\", 105, \\\"run\\\"], \\\"law06\\\": [\\\"W\\\", 102, \\\"oversize\\\"], \\\"gap04\\\": [\\\"B\\\", 4, \\\"local\\\"], \\\"ext08\\\": [\\\"T\\\", 96, \\\"paid\\\"], \\\"ext15\\\": [\\\"K\\\", 480, \\\"post\\\"], \\\"ext18\\\": [\\\"B\\\", 6, \\\"waitlist\\\"], \\\"ext23\\\": [\\\"W\\\", 60, \\\"autopay\\\"], \\\"ext26\\\": [\\\"V\\\", 6, \\\"stage\\\"], \\\"gap11\\\": [\\\"B\\\", 12, \\\"accept\\\"]}\",\n  \"metadata\": {\n    \"condition\": \"single\"\n  }\n}\n```\n\n*Note: Some content was truncated for display.*\n\n## Prompt Template\n\n**Prompt Template:**\n```text\n{question}\n```\n\n## Usage\n\n### Using CLI\n\n```bash\nevalscope eval \\\n    --model YOUR_MODEL \\\n    --api-url OPENAI_API_COMPAT_URL \\\n    --api-key EMPTY_TOKEN \\\n    --datasets workgrade_record_changes \\\n    --limit 10  # Remove this line for formal evaluation\n```\n\n### Using Python\n\n```python\nfrom evalscope import run_task\nfrom evalscope.config import TaskConfig\n\ntask_cfg = TaskConfig(\n    model='YOUR_MODEL',\n    api_url='OPENAI_API_COMPAT_URL',\n    api_key='EMPTY_TOKEN',\n    datasets=['workgrade_record_changes'],\n    limit=10,  # Remove this line for formal evaluation\n)\n\nrun_task(task_cfg=task_cfg)\n```\n\n\n",
+    "zh": "",
+    "content_hash": "805f2cce37d2aa1e1c09fb41168cc8aa",
+    "needs_translation": true
+  },
+  "updated_at": "2026-12-14T12:47:57.364948"
+}

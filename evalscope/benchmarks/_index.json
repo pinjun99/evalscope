@@ -307,6 +307,7 @@
  "winogrande": "evalscope.benchmarks.winogrande.winogrande_adapter",
  "wmt24pp": "evalscope.benchmarks.wmt.wmt24_adapter",
  "wnut2017": "evalscope.benchmarks.ner.wnut2017_adapter",
+ "workgrade_record_changes": "evalscope.benchmarks.workgrade_record_changes.workgrade_record_changes_adapter",
  "world_vqa": "evalscope.benchmarks.world_vqa.world_vqa_adapter",
  "xstest": "evalscope.benchmarks.xstest.xstest_adapter",
  "zebralogicbench": "evalscope.benchmarks.zebralogicbench.zebralogicbench_adapter",
