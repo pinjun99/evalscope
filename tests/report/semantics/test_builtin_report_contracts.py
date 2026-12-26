@@ -272,6 +272,27 @@ def test_general_t2i_excludes_all_components_when_one_conversion_fails(monkeypat
     assert 'invalid' in reviews[1].score.metadata['metric_errors']['component_metric']
 
 
+def test_general_t2i_records_reason_for_unsupported_pickscore_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    pickscore = text2image_adapter.get_metric('PickScore')
+
+    def reject_unsupported_model(self: Metric, model: str) -> None:
+        assert model == 'unsupported'
+        raise AssertionError
+
+    monkeypatch.setattr(pickscore, '_init_once', reject_unsupported_model)
+    config = TaskConfig(
+        model='test',
+        datasets=['general_t2i'],
+        dataset_args={'general_t2i': {'metric_list': [{'PickScore': {'model': 'unsupported'}}]}},
+    )
+    adapter = get_benchmark('general_t2i', config)
+    sample = adapter.record_to_sample({'prompt': 'gray', 'image_path': 'unused.png'})
+    review = adapter.calculate_metrics(TaskState(model='test', sample=sample, completed=True))
+
+    assert review.score.status is ScoreStatus.EXCLUDED
+    assert review.score.metadata['metric_errors'] == {'pick_score': 'AssertionError'}
+
+
 def test_drivel_writing_withholds_the_primary_when_no_judge_verdict_was_usable() -> None:
     report = _generate_report('drivel_writing', [_sample_score({'bert_score': 0.8})])
 

@@ -226,7 +226,7 @@ class Text2ImageAdapter(DefaultDataAdapter):
             except Exception as e:
                 logger.error(f'Error calculating metric {metric}: {e}')
                 metric_name = self.canonical_metric_name(metric_name)
-                score.metadata.setdefault('metric_errors', {})[metric_name] = str(e)
+                score.metadata.setdefault('metric_errors', {})[metric_name] = str(e) or type(e).__name__
 
         if score.metadata.get('metric_errors'):
             score.status = ScoreStatus.DEGRADED if score.value else ScoreStatus.EXCLUDED
