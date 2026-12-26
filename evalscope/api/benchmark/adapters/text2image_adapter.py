@@ -250,11 +250,12 @@ class Text2ImageAdapter(DefaultDataAdapter):
             identities[metric_name] = {'name': metric_name, 'dimensions': {}}
             return
 
-        for raw_component, value in metric_score.items():
+        component_scores = {component: self._score_to_float(value) for component, value in metric_score.items()}
+        for raw_component, value in component_scores.items():
             component = self._dimension_value(raw_component)
             dimensions = {} if component in {'overall', 'overall_score'} else {'component': component}
             storage_key = metric_name if not dimensions else f'{metric_name}:{component}'
-            score.value[storage_key] = self._score_to_float(value)
+            score.value[storage_key] = value
             identities[storage_key] = {'name': metric_name, 'dimensions': dimensions}
 
     def aggregate_scores(self, sample_scores: List[SampleScore]) -> List[AggScore]:

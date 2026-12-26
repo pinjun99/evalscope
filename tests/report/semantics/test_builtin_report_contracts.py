@@ -242,6 +242,36 @@ def test_general_t2i_excludes_failed_psnr(
     assert reviews[3].score.value['psnr'] == 0.0
 
 
+def test_general_t2i_excludes_all_components_when_one_conversion_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    class ComponentMetric:
+        def __call__(self, image_path: str, prompt: str) -> dict[str, float | str]:
+            if prompt == 'invalid':
+                return {'detail': 0.25, 'alignment': 'invalid'}
+            return {'detail': 0.75, 'alignment': 0.5}
+
+    monkeypatch.setattr(text2image_adapter, 'get_metric', lambda name: ComponentMetric)
+    config = TaskConfig(
+        model='test', datasets=['general_t2i'], dataset_args={'general_t2i': {'metric_list': ['component_metric']}},
+    )
+    adapter = get_benchmark('general_t2i', config)
+    reviews = []
+    for sample_id, prompt in enumerate(('valid', 'invalid')):
+        sample = adapter.record_to_sample({'prompt': prompt, 'image_path': 'unused.png'})
+        sample.id = sample_id
+        reviews.append(adapter.calculate_metrics(TaskState(model='test', sample=sample, completed=True)))
+
+    aggregates = adapter.aggregate_subset('default', reviews)
+    report = ReportGenerator.generate_report({'default': aggregates}, 'test', adapter)
+
+    assert {metric.identity.dimensions['component']: (metric.score, metric.num) for metric in report.metrics} == {
+        'detail': (0.75, 1),
+        'alignment': (0.5, 1),
+    }
+    assert reviews[1].score.status is ScoreStatus.EXCLUDED
+    assert reviews[1].score.value == {}
+    assert 'invalid' in reviews[1].score.metadata['metric_errors']['component_metric']
+
+
 def test_drivel_writing_withholds_the_primary_when_no_judge_verdict_was_usable() -> None:
     report = _generate_report('drivel_writing', [_sample_score({'bert_score': 0.8})])
 
