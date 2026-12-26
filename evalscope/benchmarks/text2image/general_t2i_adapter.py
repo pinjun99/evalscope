@@ -50,6 +50,7 @@ General Text-to-Image is a customizable benchmark adapter for evaluating text-to
         few_shot_num=0,
         train_split=None,
         eval_split='test',
+        evaluation_version='v1.1',
     )
 )
 class GeneralT2IAdapter(Text2ImageAdapter):

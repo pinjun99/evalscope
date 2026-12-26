@@ -1,11 +1,16 @@
+from pathlib import Path
 from typing import Any, Dict, List
 
 import pytest
+from PIL import Image
 
 import evalscope  # noqa: F401  # imported for benchmark registration side effects
 from evalscope import TaskConfig
-from evalscope.api.metric import MetricIdentity, MetricKind, SampleScore, Score
+from evalscope.api.benchmark.adapters import text2image_adapter
+from evalscope.api.evaluator import TaskState
+from evalscope.api.metric import Metric, MetricIdentity, MetricKind, SampleScore, Score
 from evalscope.api.registry import get_benchmark
+from evalscope.constants import ScoreStatus
 from evalscope.report import Report
 from evalscope.report.generator import ReportGenerator
 
@@ -172,6 +177,69 @@ def test_general_t2i_does_not_force_an_unknown_metric_to_primary() -> None:
     assert adapter.primary_metric is None
     assert report.primary_metric_identity is None
     assert report.metrics[0].semantics.kind is MetricKind.DIAGNOSTIC
+
+
+@pytest.mark.parametrize('with_second_metric', [False, True], ids=['psnr-only', 'two-metrics'])
+def test_general_t2i_excludes_failed_psnr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_second_metric: bool
+) -> None:
+    metric_list = ['psnr']
+    if with_second_metric:
+
+        class ConstantMetric(Metric):
+            def apply(self, predictions: List[str], references: List[str | List[str]]) -> List[float]:
+                return [0.75] * len(predictions)
+
+        get_metric = text2image_adapter.get_metric
+
+        def get_test_metric(name: str) -> type[Metric]:
+            return ConstantMetric if name == 'constant_metric' else get_metric(name)
+
+        monkeypatch.setattr(text2image_adapter, 'get_metric', get_test_metric)
+        metric_list.append('constant_metric')
+
+    config = TaskConfig(
+        model='test', datasets=['general_t2i'], dataset_args={'general_t2i': {'metric_list': metric_list}},
+    )
+    adapter = get_benchmark('general_t2i', config)
+    for shade in (0, 100, 110, 255):
+        Image.new('RGB', (2, 2), (shade, shade, shade)).save(tmp_path / f'{shade}.png')
+
+    missing_reference = str(tmp_path / 'missing.png')
+    rows = [
+        {'prompt': 'gray', 'image_path': str(tmp_path / '100.png'), 'reference_image_path': str(tmp_path / '110.png')},
+        {'prompt': 'no reference', 'image_path': str(tmp_path / '100.png')},
+        {'prompt': 'missing file', 'image_path': str(tmp_path / '100.png'), 'reference_image_path': missing_reference},
+        {'prompt': 'black', 'image_path': str(tmp_path / '0.png'), 'reference_image_path': str(tmp_path / '255.png')},
+    ]
+    reviews = []
+    for sample_id, row in enumerate(rows):
+        sample = adapter.record_to_sample(row)
+        sample.id = sample_id
+        reviews.append(adapter.calculate_metrics(TaskState(model='test', sample=sample, completed=True)))
+
+    psnr_identity = MetricIdentity(name='psnr', aggregation='mean', dimensions={'scope': 'overall'})
+    for cohort, expected_mean, expected_ids in [(reviews[:3], 28.1308, [0]), (reviews, 14.0654, [0, 3])]:
+        aggregates = adapter.aggregate_subset('default', cohort)
+        report = ReportGenerator.generate_report({'default': aggregates}, 'test', adapter)
+        psnr = next(metric for metric in report.metrics if metric.identity == psnr_identity)
+        assert (psnr.score, psnr.num) == (pytest.approx(expected_mean), len(expected_ids))
+        assert next(aggregate for aggregate in aggregates if aggregate.identity == psnr_identity).ids == expected_ids
+        if with_second_metric:
+            second = next(metric for metric in report.metrics if metric.identity.name == 'constant_metric')
+            assert (second.score, second.num) == (0.75, len(cohort))
+            assert next(aggregate for aggregate in aggregates if aggregate.metric_name == 'constant_metric').ids == [
+                review.sample_id for review in cohort
+            ]
+
+    failure_reasons = ('requires a reference image', f'No such file or directory: {missing_reference!r}')
+    for review, reason in zip(reviews[1:3], failure_reasons):
+        assert review.score.status is (ScoreStatus.DEGRADED if with_second_metric else ScoreStatus.EXCLUDED)
+        assert review.score.value == ({'constant_metric': 0.75} if with_second_metric else {})
+        assert reason in review.score.metadata['metric_errors']['psnr']
+
+    assert reviews[3].score.status is ScoreStatus.SUCCESS
+    assert reviews[3].score.value['psnr'] == 0.0
 
 
 def test_drivel_writing_withholds_the_primary_when_no_judge_verdict_was_usable() -> None:

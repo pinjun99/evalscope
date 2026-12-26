@@ -47,6 +47,7 @@ TIFA-160 is a text-to-image benchmark with 160 carefully curated prompts designe
         few_shot_num=0,
         train_split=None,
         eval_split='test',
+        evaluation_version='v1.1',
     )
 )
 class TIFA_Adapter(Text2ImageAdapter):

@@ -52,6 +52,7 @@ HPD-v2 (Human Preference Dataset v2) is a text-to-image benchmark that evaluates
         few_shot_num=0,
         train_split=None,
         eval_split='test',
+        evaluation_version='v1.1',
     )
 )
 class HPDv2Adapter(Text2ImageAdapter):
