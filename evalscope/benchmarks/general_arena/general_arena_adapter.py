@@ -48,7 +48,7 @@ GRADER_TEMPLATE = "<|User Prompt|>\n{question}\n\n<|The Start of Assistant A's A
 @register_benchmark(
     BenchmarkMeta(
         name='general_arena',
-        evaluation_version='v1.3',
+        evaluation_version='v1.4',
         pretty_name='GeneralArena',
         tags=[Tags.CUSTOM, Tags.ARENA],
         description="""
@@ -101,18 +101,29 @@ GeneralArena is a custom benchmark designed to evaluate the performance of large
                 'description': 'Baseline model name used for ELO and winrate comparisons.',
                 'value': 'qwen2.5-7b',
             },
+            'bootstrap_unit': {
+                'type': 'str',
+                'description': 'Resample individual battle rows with `row` (default), or whole answer pairs with '
+                '`pair` for one candidate versus the baseline. Pair intervals measure variation across answer pairs '
+                'given the recorded judgments, keeping answer orders and verdict weights together.',
+                'value': 'row',
+            },
         },
     )
 )
 class GeneralArenaAdapter(DefaultDataAdapter):
     scoring_policy = ScoringPolicy.JUDGE_ONLY
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         check_import(module_name=['sklearn'], extra='general_arena', raise_error=True, feature_name=self.pretty_name)
 
-        self.models = self.extra_params.get('models', [])
-        self.baseline = self.extra_params.get('baseline', None)
+        extra_params = self.extra_params or {}
+        self.models = extra_params.get('models', [])
+        self.baseline = extra_params.get('baseline')
+        self.bootstrap_unit = extra_params.get('bootstrap_unit', 'row')
+        if self.bootstrap_unit not in ('row', 'pair'):
+            raise ValueError(f'bootstrap_unit must be "row" or "pair", got {self.bootstrap_unit!r}')
 
     def load(self):
         """Load dataset by processing model reports."""
@@ -432,12 +443,28 @@ class GeneralArenaAdapter(DefaultDataAdapter):
         scored = [res for res in sample_scores if (res.score.metadata or {}).get('battle_result')]
         if not scored:
             return []
-        battles = pd.concat([get_battles_from_row(res.score.metadata['battle_result']) for res in scored])
+        pair_battles = [get_battles_from_row(res.score.metadata['battle_result']) for res in scored]
+        battles = pd.concat(pair_battles)
+        if battles.empty:
+            return []
+
+        if self.bootstrap_unit == 'pair':
+            matchups = {
+                frozenset(models)
+                for models in battles[['model_a', 'model_b']].drop_duplicates().itertuples(index=False, name=None)
+            }
+            if len(matchups) != 1 or any(len(models) != 2 or self.baseline not in models for models in matchups):
+                raise ValueError('Pair bootstrapping requires a single candidate versus the baseline.')
 
         bt_model_coef = compute_mle_elo(battles, baseline_model=self.baseline)
 
         bootstrap_model_coef = get_bootstrap_result(
-            battles, func_compute_elo=compute_mle_elo, num_round=100, baseline_model=self.baseline, seed=self.seed
+            battles,
+            func_compute_elo=compute_mle_elo,
+            num_round=100,
+            baseline_model=self.baseline,
+            seed=self.seed,
+            pair_battles=pair_battles if self.bootstrap_unit == 'pair' else None,
         )
 
         stats = pd.DataFrame()

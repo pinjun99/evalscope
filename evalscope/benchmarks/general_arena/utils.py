@@ -2,6 +2,7 @@ import inspect
 import math
 import re
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import Callable, Optional
 
 import numpy as np
@@ -182,15 +183,26 @@ def get_bootstrap_result(
     num_round: int,
     baseline_model: str = 'gpt-4-0314',
     seed: Optional[int] = 42,
+    *,
+    pair_battles: Sequence[pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
-    """Bootstrap ELO ratings with an isolated RNG; None uses fresh entropy."""
+    """Bootstrap ELO ratings by row or by whole answer pair when pair frames are supplied."""
     rng = np.random.default_rng(seed)
+    if pair_battles is not None:
+        pair_battles = [pair for pair in pair_battles if not pair.empty]
+        if not pair_battles:
+            return pd.DataFrame()
     rows = []
     kwargs = {}
     if 'baseline_model' in inspect.signature(func_compute_elo).parameters:
         kwargs['baseline_model'] = baseline_model
     for _ in tqdm(range(num_round), desc='bootstrap'):
-        res = func_compute_elo(battles.sample(frac=1.0, replace=True, random_state=rng), **kwargs)
+        if pair_battles is None:
+            resample = battles.sample(frac=1.0, replace=True, random_state=rng)
+        else:
+            indices = rng.integers(len(pair_battles), size=len(pair_battles))
+            resample = pd.concat([pair_battles[index] for index in indices], ignore_index=True)
+        res = func_compute_elo(resample, **kwargs)
         if res is not None:
             rows.append(res)
     df = pd.DataFrame(rows)

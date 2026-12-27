@@ -111,7 +111,7 @@ def _arena_hard_sample(first, second):
     return SampleScore(score=Score(metadata={'battle_result': {'model_a': BASELINE, 'model_b': 'test_model', 'games': games}}))
 
 
-def _general_arena_sample(model, first, second):
+def _general_arena_sample(model: str, first: str, second: str) -> SampleScore:
     games = [
         {'model_a': model, 'model_b': 'baseline', 'judgment': first},
         {'model_a': 'baseline', 'model_b': model, 'judgment': second},
@@ -162,6 +162,56 @@ def test_general_arena_bootstrap_survives_all_tie_resamples():
     agg = adapter.aggregate_scores(scores)
 
     assert next(score for score in agg if score.metric_name == 'win_rate').score == 0.75
+
+
+def test_general_arena_pair_bootstrap_is_invariant_to_uniform_verdict_weights(monkeypatch: pytest.MonkeyPatch) -> None:
+    config = TaskConfig(
+        model='candidate',
+        datasets=['general_arena'],
+        dataset_args={'general_arena': {'extra_params': {'baseline': 'baseline'}}},
+        seed=42,
+    )
+    adapter = get_benchmark('general_arena', config)
+    monkeypatch.setattr(adapter, 'bootstrap_unit', 'pair', raising=False)
+
+    for win, loss in [('A>B', 'B>A'), ('A>>B', 'B>>A')]:
+        scores = [_general_arena_sample('candidate', win, loss) for _ in range(50)]
+        scores += [_general_arena_sample('candidate', loss, win) for _ in range(50)]
+
+        metrics = {metric.metric_name: metric for metric in adapter.aggregate_scores(scores)}
+
+        assert {name: metric.num for name, metric in metrics.items()} == {
+            'win_rate': 100,
+            'win_rate_lower': 100,
+            'win_rate_upper': 100,
+        }
+        assert metrics['win_rate'].score == 0.50
+        assert metrics['win_rate_lower'].score == pytest.approx(0.42, abs=1e-4)
+        assert metrics['win_rate_upper'].score == pytest.approx(0.60, abs=1e-4)
+
+
+def test_general_arena_pair_bootstrap_rejects_mixed_matchups() -> None:
+    config = TaskConfig(
+        model='candidate',
+        datasets=['general_arena'],
+        dataset_args={'general_arena': {'extra_params': {'baseline': 'baseline', 'bootstrap_unit': 'pair'}}},
+    )
+    adapter = get_benchmark('general_arena', config)
+    scores = [_general_arena_sample(model, 'A>B', 'B>A') for model in ('m1', 'm2')]
+
+    with pytest.raises(ValueError, match='single candidate versus the baseline'):
+        adapter.aggregate_scores(scores)
+
+
+def test_general_arena_rejects_invalid_bootstrap_unit() -> None:
+    config = TaskConfig(
+        model='candidate',
+        datasets=['general_arena'],
+        dataset_args={'general_arena': {'extra_params': {'bootstrap_unit': 'game'}}},
+    )
+
+    with pytest.raises(ValueError, match='bootstrap_unit must be'):
+        get_benchmark('general_arena', config)
 
 
 def test_general_arena_excludes_unjudged_pairs_from_report_weights() -> None:

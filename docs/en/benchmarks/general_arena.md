@@ -88,6 +88,7 @@ Put your explanation in the JSON reasoning field and your final verdict in the J
 |-----------|------|---------|-------------|
 | `models` | `list[dict]` | `[{'name': 'qwen-plus', 'report_path': 'outputs/20250627_172550/reports/qwen-plus'}, {'name': 'qwen2.5-7b', 'report_path': 'outputs/20250627_172817/reports/qwen2.5-7b-instruct'}]` | List of model entries with name and report_path for arena comparison. |
 | `baseline` | `str` | `qwen2.5-7b` | Baseline model name used for ELO and winrate comparisons. |
+| `bootstrap_unit` | `str` | `row` | Resample individual battle rows with `row` (default), or whole answer pairs with `pair` for one candidate versus the baseline. Pair intervals measure variation across answer pairs given the recorded judgments, keeping answer orders and verdict weights together. |
 
 ## Usage
 

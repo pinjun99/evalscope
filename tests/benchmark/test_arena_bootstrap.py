@@ -1,6 +1,6 @@
 """Regression tests for arena bootstrap RNG isolation (issue #1697)."""
 
-from typing import Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
 import numpy as np
 import pandas as pd
@@ -53,6 +53,19 @@ def test_bootstrap_seed_controls_samples_and_rounds_vary() -> None:
     assert first['candidate'].nunique() > 1
 
 
+def test_pair_bootstrap_resamples_complete_nonempty_frames() -> None:
+    pairs = [pd.DataFrame({'value': [1]}), pd.DataFrame(), pd.DataFrame({'value': [2, 3, 4]})]
+    draws = []
+
+    def record_draw(battles: pd.DataFrame) -> None:
+        draws.append(battles['value'].tolist())
+
+    battles = pd.concat(pairs, ignore_index=True)
+    utils.get_bootstrap_result(battles, record_draw, 6, seed=42, pair_battles=pairs)
+
+    assert draws == [[1, 2, 3, 4], [2, 3, 4, 1], [1, 2, 3, 4], [1, 2, 3, 4], [1, 1], [2, 3, 4, 2, 3, 4]]
+
+
 @pytest.mark.parametrize('seed', [42, 7, None])
 def test_adapter_uses_task_seed_for_confidence_intervals(seed: Optional[int], monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip('sklearn')
@@ -79,7 +92,7 @@ def test_adapter_uses_task_seed_for_confidence_intervals(seed: Optional[int], mo
     missing = object()
 
     def bootstrap(
-        battles: pd.DataFrame, func_compute_elo: Callable, num_round: int, **kwargs: object
+        battles: pd.DataFrame, func_compute_elo: Callable, num_round: int, **kwargs: Any
     ) -> pd.DataFrame:
         assert kwargs.get('seed', missing) == seed
         return original_bootstrap(battles, func_compute_elo, num_round, **kwargs)

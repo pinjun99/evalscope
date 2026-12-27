@@ -88,6 +88,7 @@ Put your explanation in the JSON reasoning field and your final verdict in the J
 |-----------|------|---------|-------------|
 | `models` | `list[dict]` | `[{'name': 'qwen-plus', 'report_path': 'outputs/20250627_172550/reports/qwen-plus'}, {'name': 'qwen2.5-7b', 'report_path': 'outputs/20250627_172817/reports/qwen2.5-7b-instruct'}]` | 用于竞技场比较的模型条目列表，包含名称和 report_path。 |
 | `baseline` | `str` | `qwen2.5-7b` | 用于 ELO 和胜率比较的基线模型名称。 |
+| `bootstrap_unit` | `str` | `row` | 使用 `row`（默认）对单条对战记录重采样，或使用 `pair` 对单个候选模型与基线模型之间的完整答案对重采样。答案对模式在给定裁判结果的条件下衡量不同答案对之间的变异，并将不同答案顺序的裁判结果及其权重保留在同一组中。 |
 
 ## 使用方法
 
