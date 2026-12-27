@@ -186,22 +186,25 @@ def get_bootstrap_result(
     *,
     pair_battles: Sequence[pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
-    """Bootstrap ELO ratings by row or by whole answer pair when pair frames are supplied."""
+    """Bootstrap ELO ratings by row or by pair, with pair frames in battle table order."""
     rng = np.random.default_rng(seed)
+    pair_rows = None
     if pair_battles is not None:
-        pair_battles = [pair for pair in pair_battles if not pair.empty]
-        if not pair_battles:
+        pair_sizes = [len(pair) for pair in pair_battles if not pair.empty]
+        if not pair_sizes:
             return pd.DataFrame()
+        pair_rows = np.split(np.arange(len(battles)), np.cumsum(pair_sizes)[:-1])
     rows = []
     kwargs = {}
     if 'baseline_model' in inspect.signature(func_compute_elo).parameters:
         kwargs['baseline_model'] = baseline_model
     for _ in tqdm(range(num_round), desc='bootstrap'):
-        if pair_battles is None:
+        if pair_rows is None:
             resample = battles.sample(frac=1.0, replace=True, random_state=rng)
         else:
-            indices = rng.integers(len(pair_battles), size=len(pair_battles))
-            resample = pd.concat([pair_battles[index] for index in indices], ignore_index=True)
+            indices = rng.integers(len(pair_rows), size=len(pair_rows))
+            resample = battles.take(np.concatenate([pair_rows[index] for index in indices]))
+            resample.index = pd.RangeIndex(len(resample))
         res = func_compute_elo(resample, **kwargs)
         if res is not None:
             rows.append(res)

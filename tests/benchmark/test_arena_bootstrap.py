@@ -58,9 +58,10 @@ def test_pair_bootstrap_resamples_complete_nonempty_frames() -> None:
     draws = []
 
     def record_draw(battles: pd.DataFrame) -> None:
+        pd.testing.assert_index_equal(battles.index, pd.RangeIndex(len(battles)))
         draws.append(battles['value'].tolist())
 
-    battles = pd.concat(pairs, ignore_index=True)
+    battles = pd.concat(pairs)
     utils.get_bootstrap_result(battles, record_draw, 6, seed=42, pair_battles=pairs)
 
     assert draws == [[1, 2, 3, 4], [2, 3, 4, 1], [1, 2, 3, 4], [1, 2, 3, 4], [1, 1], [2, 3, 4, 2, 3, 4]]

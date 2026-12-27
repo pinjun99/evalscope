@@ -164,15 +164,14 @@ def test_general_arena_bootstrap_survives_all_tie_resamples():
     assert next(score for score in agg if score.metric_name == 'win_rate').score == 0.75
 
 
-def test_general_arena_pair_bootstrap_is_invariant_to_uniform_verdict_weights(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_general_arena_pair_bootstrap_is_invariant_to_uniform_verdict_weights() -> None:
     config = TaskConfig(
         model='candidate',
         datasets=['general_arena'],
-        dataset_args={'general_arena': {'extra_params': {'baseline': 'baseline'}}},
+        dataset_args={'general_arena': {'extra_params': {'baseline': 'baseline', 'bootstrap_unit': 'pair'}}},
         seed=42,
     )
     adapter = get_benchmark('general_arena', config)
-    monkeypatch.setattr(adapter, 'bootstrap_unit', 'pair', raising=False)
 
     for win, loss in [('A>B', 'B>A'), ('A>>B', 'B>>A')]:
         scores = [_general_arena_sample('candidate', win, loss) for _ in range(50)]
