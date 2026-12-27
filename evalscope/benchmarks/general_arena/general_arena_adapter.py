@@ -104,8 +104,11 @@ GeneralArena is a custom benchmark designed to evaluate the performance of large
             'bootstrap_unit': {
                 'type': 'str',
                 'description': 'Resample individual battle rows with `row` (default), or whole answer pairs with '
-                '`pair` for one candidate versus the baseline. Pair intervals measure variation across answer pairs '
-                'given the recorded judgments, keeping answer orders and verdict weights together.',
+                '`pair` for one candidate versus the baseline with one independent answer pair per item. Pair '
+                'intervals measure variation across answer pairs given the recorded judgments, keeping answer '
+                'orders and verdict weights together. Repeated generations of the same item or repeated judgments '
+                'of the same pair recorded as separate samples are treated as independent draws and can make the '
+                'intervals too narrow.',
                 'value': 'row',
             },
         },
