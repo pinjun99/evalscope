@@ -5,6 +5,7 @@ from evalscope.perf.arguments import Arguments
 from evalscope.perf.core.metrics_consumer import statistic_benchmark_metric
 from evalscope.perf.core.monitor import collect_exporter_metrics
 from evalscope.utils.asyncio_runtime import cancel_and_wait
+from evalscope.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from evalscope.perf.core.trace_router import TraceRouter
@@ -12,6 +13,8 @@ if TYPE_CHECKING:
     from evalscope.perf.utils.benchmark_util import MetricsAccumulator
     from evalscope.perf.utils.trace_metrics import TraceLevelSummary
     from evalscope.perf.utils.workload_timeline import WorkloadTimeline
+
+logger = get_logger()
 
 
 async def run_benchmark_pipeline(
@@ -52,8 +55,10 @@ async def run_benchmark_pipeline(
     finally:
         completed_event.set()
         tasks = [producer_task, consumer_task]
-        if monitor_task is not None:
-            tasks.append(monitor_task)
         if drain_task is not None:
             tasks.append(drain_task)
-        await asyncio.gather(*(cancel_and_wait(task) for task in tasks), return_exceptions=True)
+        if monitor_task is not None:
+            tasks.append(monitor_task)
+        results = await asyncio.gather(*(cancel_and_wait(task) for task in tasks), return_exceptions=True)
+        if monitor_task is not None and isinstance(results[-1], Exception):
+            logger.warning(f'Exporter monitoring stopped: {type(results[-1]).__name__}')

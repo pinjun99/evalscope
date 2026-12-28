@@ -296,6 +296,8 @@ def _validate_dataset_fields(args: PerfArguments, option: PerfDatasetOption) -> 
 def _performance_config(data: dict) -> PerfArguments:
     if not isinstance(data, dict) or not data:
         raise ValueError('Request body must be a JSON object')
+    if data.get('monitor') is not None:
+        raise ValueError('Exporter monitoring is only available through the perf CLI and Python API')
     data.setdefault('api', 'openai')
     if not isinstance(data['api'], str) or not isinstance(data.get('dataset', ''), str):
         raise ValueError('Invalid API or dataset name')

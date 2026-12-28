@@ -10,6 +10,11 @@ Covers three previously missing validations:
 - ``--log-every-n-query 0``: used to cause a ZeroDivisionError in the metrics
   consumer's modulo; now coerced to 1 like the other count-type knobs.
 """
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import pytest
 
 from evalscope.perf.arguments import Arguments
@@ -33,6 +38,30 @@ def test_monitor_rejects_invalid_configuration(field: str, value: str | float) -
 def test_monitor_rejects_agentx() -> None:
     with pytest.raises(ValueError, match='--monitor is supported only for native perf runs'):
         _args(scenario='agentx', monitor={'endpoint': 'http://localhost:8001/metrics'})
+
+
+@pytest.mark.parametrize('from_file', [False, True])
+@pytest.mark.parametrize(
+    'endpoint', ['http://private-user:private-password@example.test/metrics?token=private-token',
+                 'ftp://example.test/metrics?token=private-token'],
+)
+def test_monitor_cli_error_hides_endpoint(endpoint: str, from_file: bool, tmp_path: Path) -> None:
+    config = json.dumps({'endpoint': endpoint})
+    if from_file:
+        path = tmp_path / 'monitor.json'
+        path.write_text(config, encoding='utf-8')
+        config = f'@{path}'
+    result = subprocess.run(
+        [sys.executable, '-m', 'evalscope.cli.cli', 'perf', '--model', 'stub', '--monitor', config],
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 2
+    assert 'argument --monitor:' in result.stderr
+    assert 'endpoint' in result.stderr
+    for secret in ('private-user', 'private-password', 'private-token'):
+        assert secret not in result.stdout + result.stderr
 
 
 class TestOpenLoopMultiTurnRejected:

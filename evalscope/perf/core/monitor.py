@@ -84,7 +84,7 @@ def _write_scrape(
     if body is not None:
         try:
             samples = _parse_samples(body.decode('utf-8'), names)
-        except (ValueError, IndexError) as exc:
+        except (ValueError, IndexError, OverflowError) as exc:
             error = type(exc).__name__
     _write_line(
         path,
@@ -117,6 +117,7 @@ async def collect_exporter_metrics(config: 'MonitorConfig', outputs_dir: str) ->
     before = time.perf_counter()
     anchor_unix = time.time()
     anchor_monotonic = (before + time.perf_counter()) / 2
+    first_scrape_recorded = False
 
     try:
         await _write_off_loop(
@@ -152,9 +153,24 @@ async def collect_exporter_metrics(config: 'MonitorConfig', outputs_dir: str) ->
                 except (ClientError, TimeoutError, ValueError) as exc:
                     error = f'HTTP {exc.status}' if isinstance(exc, ClientResponseError) else type(exc).__name__
                 observed = time.perf_counter()
+                # Once submitted, the write finishes even if the task is cancelled.
+                first_scrape_recorded = True
                 await _write_off_loop(
                     _write_scrape, path, body, names, error, observed, anchor_unix + (observed - anchor_monotonic)
                 )
                 await asyncio.sleep(max(0, config.interval_seconds - (time.perf_counter() - started)))
+    except asyncio.CancelledError:
+        if not first_scrape_recorded:
+            observed = time.perf_counter()
+            await _write_off_loop(
+                _write_scrape,
+                path,
+                None,
+                names,
+                'Collection stopped before the first scrape completed',
+                observed,
+                anchor_unix + (observed - anchor_monotonic),
+            )
+        raise
     except (ImportError, OSError) as exc:
         logger.warning(f'Exporter monitoring stopped for {path}: {exc}')

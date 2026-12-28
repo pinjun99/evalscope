@@ -317,7 +317,7 @@ trace 文件为 JSONL，每行一条请求记录：
 
 ## Exporter 监控
 
-使用 `--monitor @monitor.json`（或传入内联 JSON 对象），可在每个原生单轮或多轮压测子运行中采集一个 Prometheus exporter。Python 调用可使用 `Arguments(monitor={...}, ...)` 传入相同的配置，或构造 `MonitorConfig`。不传入 `--monitor` 时，CLI 默认关闭采集。AgentX 不支持此参数。
+使用 `--monitor @monitor.json`（或传入内联 JSON 对象），可在每个原生单轮或多轮压测子运行中采集一个 Prometheus exporter。Python 调用可使用 `Arguments(monitor={...}, ...)` 传入相同的配置，或构造 `MonitorConfig`。采集默认关闭，可通过 CLI 和 Python API 启用。AgentX 不支持此参数。
 
 ```json
 {
@@ -338,7 +338,9 @@ trace 文件为 JSONL，每行一条请求记录：
 | `monotonic_seconds`、`unix_seconds` | 收到响应或发生错误时的本地时间，分别以压测单调时钟和由锚点换算的 Unix 时钟表示，单位为秒 |
 | `samples` | 样本数组，每个样本包含 `family`、`type`、`name`、`labels`、`value` 和 `exporter_unix_seconds` |
 
-用 `endpoint`、样本 `name` 和完整标签集标识时间序列。样本值通常为数值，非有限值表示为字符串 `"nan"`、`"inf"` 或 `"-inf"`。`exporter_unix_seconds` 是 exporter 提供的时间戳，由毫秒转换为秒，缺省时为空值。采集失败时，样本数组为空，时间序列中保留缺口。没有匹配项时，采集成功也可能返回空数组。每次采集完成后即写入对应行，取消运行时已写入的记录仍会保留。停止时尚未完成的采集可能没有记录。
+用 `endpoint`、样本 `name` 和完整标签集标识时间序列。样本值通常为数值，非有限值表示为字符串 `"nan"`、`"inf"` 或 `"-inf"`。`exporter_unix_seconds` 是 exporter 提供的时间戳，由毫秒转换为秒，缺省时为空值。采集失败时，样本数组为空，时间序列中保留缺口。没有匹配项时，采集成功也可能返回空数组。每次采集完成后即写入对应行。如果压测在首次采集完成前结束，文件会记录一次采集失败。
+
+`perf_report.html` 中的 **Exporter Monitoring** 图表使用本地单调时钟，将 exporter 样本与成功请求的延迟及每秒请求吞吐量对齐。仪表值（gauge）和摘要分位数显示采样值。计数器、直方图累积桶（含 `le` 上界）以及直方图和摘要的计数与总和显示每秒变化率。样本缺失或检测到计数器重置时，变化率曲线保留缺口。每次 SLA 重复测试使用独立的时间轴。
 
 可将 `monotonic_seconds` 直接与 SQLite 中 `result.start_time` 和 `result.completed_time` 对比。若要对齐累计 token 时间轴，从 `monotonic_seconds` 减去 `workload_timeline.json` 中的 `wall_start`，再与数据点的 `t` 对比。若要把请求时间转换为基于锚点的 Unix 时间（秒），使用 `anchor_unix_seconds + (request_time - anchor_monotonic_seconds)`。这些对齐操作使用本地采集时钟。Exporter 时间戳采用 exporter 自己的时钟。采集记录没有显式的阶段标记，预热请求和正式测量请求可能重叠。共享 exporter 的指标可能包含其他工作负载，仅凭时间对齐无法将指标变化归因于本次压测。
 

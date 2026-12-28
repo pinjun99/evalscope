@@ -286,6 +286,13 @@
         </div>
         {% endif %}
 
+        {% for monitor in run.monitor_charts %}
+        <div class="sub-card">
+          <div class="sub-card-header">Exporter Monitoring{% if monitor.probe %} · {{ monitor.probe | e }}{% endif %}</div>
+          <div class="chart-wrap">{{ monitor.chart | safe }}</div>
+        </div>
+        {% endfor %}
+
         <!-- Per-Request Detail Charts -->
         {% if run.request_detail_tabs %}
         {% set run_idx = loop.index %}

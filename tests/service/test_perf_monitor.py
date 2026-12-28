@@ -8,9 +8,12 @@ from evalscope.service.app import create_app
 
 
 @pytest.mark.parametrize('route', ['preview', 'invoke'])
-def test_perf_monitor_rejects_file_references(tmp_path: Path, route: str) -> None:
+@pytest.mark.parametrize('form', ['file-reference', 'object', 'inline-json'])
+def test_perf_monitor_rejects_service_configuration(tmp_path: Path, route: str, form: str) -> None:
     config_path = tmp_path / 'monitor.json'
-    config_path.write_text(json.dumps({'endpoint': 'http://localhost:8001/metrics'}), encoding='utf-8')
+    config = {'endpoint': 'http://localhost:8001/metrics?token=private-token'}
+    config_path.write_text(json.dumps(config), encoding='utf-8')
+    value = {'file-reference': f'@{config_path}', 'object': config, 'inline-json': json.dumps(config)}[form]
     app = create_app(outputs=str(tmp_path))
     with (
         patch.object(Path, 'read_text', autospec=True, side_effect=Path.read_text) as read_text,
@@ -23,10 +26,10 @@ def test_perf_monitor_rejects_file_references(tmp_path: Path, route: str) -> Non
                 'model': 'stub',
                 'dataset': 'openqa',
                 'url': 'http://example.test/v1/chat/completions',
-                'monitor': f'@{config_path}',
+                'monitor': value,
             },
         )
     assert response.status_code == 400
-    assert response.get_json() == {'error': 'Invalid performance configuration'}
+    assert response.get_json() == {'error': 'Exporter monitoring is only available through the perf CLI and Python API'}
     assert all(call.args[0] != config_path for call in read_text.call_args_list)
     run.assert_not_called()

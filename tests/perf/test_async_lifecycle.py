@@ -448,6 +448,8 @@ class LocalExporterServer(LocalOpenAIServer):
                 await response.write(b'x' * 256)
                 await response.write(b'x' * 257)
                 return response
+            if self.failure == 'overflow':
+                return web.Response(text=f'# TYPE gpu_utilization gauge\ngpu_utilization {"9" * 400}\n')
             raise web.HTTPServiceUnavailable()
         if self.scrape_count == 2:
             return web.Response(
@@ -526,7 +528,7 @@ async def _run_exporter_benchmark(
 
 @pytest.mark.parametrize(
     ('failure', 'error'), [('http', 'HTTP 503'), ('content-length', 'Response exceeds 512 bytes'),
-                           ('chunked', 'Response exceeds 512 bytes')]
+                           ('chunked', 'Response exceeds 512 bytes'), ('overflow', 'OverflowError')]
 )
 def test_exporter_samples_align_with_native_perf_requests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, error: str
@@ -589,6 +591,60 @@ def test_exporter_samples_align_with_native_perf_requests(
 def test_disabled_monitor_creates_no_artifact(tmp_path: Path) -> None:
     asyncio.run(_run_exporter_benchmark(tmp_path, enabled=False))
     assert not (tmp_path / 'monitor.jsonl').exists()
+
+
+@pytest.mark.parametrize('stop_during', ['header', 'first-response'])
+def test_short_benchmark_records_initial_scrape_gap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stop_during: str
+) -> None:
+    writing = monitor._write_off_loop
+
+    async def run() -> None:
+        ready = asyncio.Event()
+        finish = asyncio.Event()
+        server = LocalExporterServer(enabled=False, failure='http')
+
+        async def blocked_metrics(request: web.Request) -> web.Response:
+            ready.set()
+            await finish.wait()
+            return web.Response(text='')
+
+        async def blocked_header(write: Any, *args: object) -> None:
+            await writing(write, *args)
+            if write is monitor._write_line:
+                ready.set()
+                await finish.wait()
+
+        async def consumer(
+            queue: asyncio.Queue, args: Arguments, api_plugin: Any, completed_event: asyncio.Event
+        ) -> Tuple[None, None, None, str]:
+            await completed_event.wait()
+            return None, None, None, ''
+
+        async def produce() -> None:
+            await ready.wait()
+
+        monkeypatch.setattr(pipeline, 'statistic_benchmark_metric', consumer)
+        monkeypatch.setattr(server, 'handle_metrics', blocked_metrics)
+        if stop_during == 'header':
+            monkeypatch.setattr(monitor, '_write_off_loop', blocked_header)
+        port = await server.start()
+        try:
+            args = _make_args(
+                outputs_dir=str(tmp_path),
+                monitor={'endpoint': f'http://127.0.0.1:{port}/metrics', 'timeout_seconds': 60},
+            )
+            async with asyncio.timeout(5):
+                await pipeline.run_benchmark_pipeline(produce(), asyncio.Queue(), args, None)
+        finally:
+            finish.set()
+            await server.close()
+
+    asyncio.run(run())
+    header, gap = map(json.loads, (tmp_path / 'monitor.jsonl').read_text(encoding='utf-8').splitlines())
+    assert gap['status'] == 'error'
+    assert gap['samples'] == []
+    assert gap['monotonic_seconds'] >= header['anchor_monotonic_seconds']
 
 
 def test_monitor_cancellation_preserves_completed_scrapes(tmp_path: Path) -> None:

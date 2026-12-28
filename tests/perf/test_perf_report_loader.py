@@ -11,6 +11,7 @@ generated.
 import json
 import os
 import re
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -162,6 +163,54 @@ class TestPerfReportLoader(unittest.TestCase):
         with tempfile.TemporaryDirectory() as empty:
             self.assertEqual(gen_perf_html_report(empty, {}, args=None, offline=True), '')
             self.assertEqual(os.listdir(empty), [])
+
+    def test_html_aligns_exporter_values_rates_and_gaps_with_requests(self) -> None:
+        from evalscope.perf.utils.report.generate_report import gen_perf_html_report
+
+        run_dir = Path(self.tmp, 'parallel_2_number_5')
+        with sqlite3.connect(run_dir / 'benchmark_data.db') as conn:
+            conn.execute(
+                'CREATE TABLE result (start_time, completed_time, latency, first_chunk_latency, '
+                'prompt_tokens, completion_tokens, inter_token_latencies, time_per_output_token, success)'
+            )
+            conn.execute('INSERT INTO result VALUES (102, 103, 0.25, NULL, 0, 0, NULL, NULL, 1)')
+
+        header = {'schema_version': 1, 'endpoint': 'http://exporter.test/metrics', 'anchor_monotonic_seconds': 100}
+        rows = [header]
+        for time, count in [(101, 10), (103, 14), (104, None), (105, 18), (106, 1)]:
+            samples = [] if count is None else [
+                {'family': 'gpu_usage', 'type': 'gauge', 'name': 'gpu_usage', 'labels': {'device': '0'}, 'value': 42},
+                {'family': 'total', 'type': 'counter', 'name': 'total', 'labels': {}, 'value': count},
+                {
+                    'family': 'duration', 'type': 'histogram', 'name': 'duration_bucket',
+                    'labels': {'le': '0.5'}, 'value': count * 2,
+                },
+                {
+                    'family': 'latency', 'type': 'summary', 'name': 'latency',
+                    'labels': {'quantile': '0.9'}, 'value': 0.2,
+                },
+            ]
+            rows.append({'monotonic_seconds': time, 'error': 'TimeoutError' if count is None else None,
+                         'samples': samples})
+        (run_dir / 'monitor.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
+
+        report = Path(gen_perf_html_report(self.tmp, {}, args=None)).read_text(encoding='utf-8')
+        self.assertEqual(report.count('>Exporter Monitoring</div>'), 1)
+        script = report.split('>Exporter Monitoring</div>')[1].split('</script>')[0]
+        match = re.search(r'Plotly\.newPlot\(\s*"[^"]+",\s*', script)
+        self.assertIsNotNone(match)
+        traces, _ = json.JSONDecoder().raw_decode(script[match.end():])
+        latency, requests, gauge, quantile, counter, bucket, failed = traces
+        self.assertEqual((latency['x'], latency['y']), ([3.0], [250.0]))
+        self.assertEqual((requests['x'], requests['y']), ([3.5], [1]))
+        self.assertEqual(gauge['x'], [1.0, 3.0, 4.0, 5.0, 6.0])
+        self.assertIn('device=0', gauge['name'])
+        self.assertEqual(gauge['y'], [42.0, 42.0, None, 42.0, 42.0])
+        self.assertEqual(quantile['y'], [0.2, 0.2, None, 0.2, 0.2])
+        self.assertEqual(counter['y'], [None, 2.0, None, None, None])
+        self.assertIn('le=0.5', bucket['name'])
+        self.assertEqual(bucket['y'], [None, 4.0, None, None, None])
+        self.assertEqual((failed['x'], failed['text']), ([4.0], ['TimeoutError']))
 
 
 if __name__ == '__main__':

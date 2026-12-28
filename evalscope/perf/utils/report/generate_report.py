@@ -13,10 +13,12 @@ from __future__ import annotations
 
 import math
 import os
+from pathlib import Path
 from typing import Any, Dict
 
 from evalscope.constants import DEFAULT_LANGUAGE, PLOTLY_CDN_URL
 from evalscope.perf.utils.perf_constants import Metrics
+from evalscope.perf.utils.perf_models import RunData
 from evalscope.utils.io_utils import current_time
 from evalscope.utils.logger import get_logger
 from evalscope.version import __version__ as _evalscope_version
@@ -33,7 +35,7 @@ from .summary import (
 )
 
 logger = get_logger()
-PERF_HTML_MARKER = '<!-- evalscope-perf-render:v6 -->'
+PERF_HTML_MARKER = '<!-- evalscope-perf-render:v7 -->'
 
 
 def is_current_perf_report(report_file: str) -> bool:
@@ -57,12 +59,26 @@ _TEMPLATE_DIR = os.path.join(
 # ---------------------------------------------------------------------------
 
 
-def _build_run_section(run, is_embedding_flag: bool) -> Dict[str, Any]:
+def _build_run_section(run: RunData, is_embedding_flag: bool, output_dir: Path) -> Dict[str, Any]:
     """Build the template-ready dict for one per-run accordion card."""
     from . import perf_charts as charts
+    from .monitor_charts import build_monitor_chart
+    from .perf_data import RunLoader
 
     pct = run.percentiles.to_list()
     pct_charts = charts.build_percentile_chart(run, is_embedding_flag)
+    monitor_charts = []
+    for dir_name in run.source_dirs or [run.dir_name]:
+        run_dir = output_dir / dir_name
+        artifact = run_dir / 'monitor.jsonl'
+        if not artifact.is_file():
+            continue
+        # SLA repeats have separate clocks and must use their own request rows.
+        monitored_run = RunLoader.load_run(str(run_dir), dir_name) if run.source_dirs else run
+        if monitored_run is not None:
+            chart = build_monitor_chart(artifact, monitored_run.requests)
+            if chart:
+                monitor_charts.append({'chart': chart, 'probe': dir_name if run.source_dirs else ''})
     return {
         'name': run.name,
         'total_requests': run.summary.total_requests,
@@ -81,6 +97,7 @@ def _build_run_section(run, is_embedding_flag: bool) -> Dict[str, Any]:
         'percentile_chart': pct_charts[0],
         'percentile_token_lat_chart': pct_charts[1],
         'request_detail_tabs': charts.build_request_detail_tabs(run, is_embedding_flag),
+        'monitor_charts': monitor_charts,
     }
 
 
@@ -176,7 +193,7 @@ def gen_perf_html_report(
         recommendations=build_recommendations(runs),
         latency_tabs=latency_tabs,
         throughput_tabs=throughput_tabs,
-        run_sections=[_build_run_section(r, input_only) for r in runs],
+        run_sections=[_build_run_section(r, input_only, Path(output_dir)) for r in runs],
         default_lang=DEFAULT_LANGUAGE,
         plotly_cdn_url=PLOTLY_CDN_URL,
         plotly_js=plotly.offline.get_plotlyjs() if offline else None,

@@ -7,7 +7,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlsplit
 
-from pydantic import AnyHttpUrl, Field, PrivateAttr, SecretStr, field_serializer, field_validator, model_validator
+from pydantic import (
+    AnyHttpUrl,
+    ConfigDict,
+    Field,
+    PrivateAttr,
+    SecretStr,
+    ValidationError,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 
 from evalscope.constants import DEFAULT_WORK_DIR, VisualizerType
 from evalscope.perf.multi_turn_args import IntOrRange, MultiTurnArgs
@@ -58,6 +68,8 @@ def _at_least_one(value: int) -> int:
 
 class MonitorConfig(BaseArgument):
     """Configure the Prometheus exporter sampled during one native perf sub-run."""
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     endpoint: AnyHttpUrl = Field(repr=False)
     interval_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
@@ -889,13 +901,16 @@ class Arguments(BaseArgument):
         return self.model_dump(mode='json')
 
 
-def _read_monitor_argument(value: str) -> str:
-    if not value.startswith('@'):
-        return value
+def _read_monitor_argument(value: str) -> MonitorConfig:
+    if value.startswith('@'):
+        try:
+            value = Path(value[1:]).read_text(encoding='utf-8')
+        except (OSError, ValueError) as exc:
+            raise argparse.ArgumentTypeError(f'Could not read monitor configuration file: {exc}') from None
     try:
-        return Path(value[1:]).read_text(encoding='utf-8')
-    except (OSError, ValueError) as exc:
-        raise argparse.ArgumentTypeError(f'Could not read monitor configuration file: {exc}') from exc
+        return MonitorConfig.model_validate_json(value)
+    except ValidationError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 class ParseKVAction(argparse.Action):
