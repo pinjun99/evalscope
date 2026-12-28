@@ -19,6 +19,22 @@ def _args(**kwargs) -> Arguments:
     return Arguments(model='test-model', url='http://localhost:8080/v1/chat/completions', **kwargs)
 
 
+@pytest.mark.parametrize(
+    ('field', 'value'),
+    [('endpoint', 'file:///metrics'), ('interval_seconds', 0), ('timeout_seconds', float('inf'))],
+)
+def test_monitor_rejects_invalid_configuration(field: str, value: str | float) -> None:
+    config: dict[str, str | float] = {'endpoint': 'http://localhost:8001/metrics'}
+    config[field] = value
+    with pytest.raises(ValueError, match=f'monitor.{field}'):
+        _args(monitor=config)
+
+
+def test_monitor_rejects_agentx() -> None:
+    with pytest.raises(ValueError, match='--monitor is supported only for native perf runs'):
+        _args(scenario='agentx', monitor={'endpoint': 'http://localhost:8001/metrics'})
+
+
 class TestOpenLoopMultiTurnRejected:
 
     def test_open_loop_with_multi_turn_raises(self):

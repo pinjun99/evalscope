@@ -315,6 +315,33 @@ trace 文件为 JSONL，每行一条请求记录：
 
 两个易错点：不传 `--tokenizer-path` 时 `--min-prompt-length` / `--max-prompt-length` 按字符数而非 token 数过滤；借用其它模型的分词器不会报错，但词表不一致会默默把 token 统计算偏。
 
+## Exporter 监控
+
+使用 `--monitor @monitor.json`（或传入内联 JSON 对象），可在每个原生单轮或多轮压测子运行中采集一个 Prometheus exporter。Python 调用可使用 `Arguments(monitor={...}, ...)` 传入相同的配置，或构造 `MonitorConfig`。不传入 `--monitor` 时，CLI 默认关闭采集。AgentX 不支持此参数。
+
+```json
+{
+  "endpoint": "http://127.0.0.1:8000/metrics",
+  "interval_seconds": 1,
+  "timeout_seconds": 2,
+  "metrics": ["vllm:num_requests_running", "vllm:kv_cache_usage_perc"]
+}
+```
+
+端点须通过 HTTP(S) 提供 Prometheus 0.0.4 文本格式，响应类型为 `text/plain`。采集器支持 counter、gauge、summary、histogram 和 untyped 样本，其中直方图各桶和摘要各分位数分别作为独立序列保留。可选的 `metrics` 列表精确匹配指标族名或样本名，留空或省略时采集全部序列。两个时间参数均须为有限正数。默认采集开始间隔为 1 秒，HTTP 超时为 2 秒。采集按顺序执行，在推理连接探测之后开始，覆盖预热和正式测量流量。
+
+每个启用监控的子运行在 `benchmark_data.db` 同目录下写入 `monitor.jsonl`。第一行 JSON 包含 `schema_version`（当前为 1）、`endpoint`、`anchor_unix_seconds` 和 `anchor_monotonic_seconds`。此后每行记录一次采集。
+
+| 字段 | 含义 |
+|------|------|
+| `status`、`error` | 成功时为 `ok`，错误为空值。失败时为 `error`，并附带错误描述 |
+| `monotonic_seconds`、`unix_seconds` | 收到响应或发生错误时的本地时间，分别以压测单调时钟和由锚点换算的 Unix 时钟表示，单位为秒 |
+| `samples` | 样本数组，每个样本包含 `family`、`type`、`name`、`labels`、`value` 和 `exporter_unix_seconds` |
+
+用 `endpoint`、样本 `name` 和完整标签集标识时间序列。样本值通常为数值，非有限值表示为字符串 `"nan"`、`"inf"` 或 `"-inf"`。`exporter_unix_seconds` 是 exporter 提供的时间戳，由毫秒转换为秒，缺省时为空值。采集失败时，样本数组为空，时间序列中保留缺口。没有匹配项时，采集成功也可能返回空数组。每次采集完成后即写入对应行，取消运行时已写入的记录仍会保留。停止时尚未完成的采集可能没有记录。
+
+可将 `monotonic_seconds` 直接与 SQLite 中 `result.start_time` 和 `result.completed_time` 对比。若要对齐累计 token 时间轴，从 `monotonic_seconds` 减去 `workload_timeline.json` 中的 `wall_start`，再与数据点的 `t` 对比。若要把请求时间转换为基于锚点的 Unix 时间（秒），使用 `anchor_unix_seconds + (request_time - anchor_monotonic_seconds)`。这些对齐操作使用本地采集时钟。Exporter 时间戳采用 exporter 自己的时钟。采集记录没有显式的阶段标记，预热请求和正式测量请求可能重叠。共享 exporter 的指标可能包含其他工作负载，仅凭时间对齐无法将指标变化归因于本次压测。
+
 ## 结果输出
 
 | 参数 | 类型 | 说明 | 默认值 |

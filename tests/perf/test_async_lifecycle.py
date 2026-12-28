@@ -1,4 +1,7 @@
+import argparse
 import asyncio
+import json
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -10,7 +13,7 @@ import pytest
 from aiohttp import web
 
 import evalscope.perf.main as perf_main
-from evalscope.perf.arguments import Arguments
+from evalscope.perf.arguments import Arguments, add_argument
 from evalscope.perf.benchmark import run_benchmark
 from evalscope.perf.core import pipeline
 from evalscope.perf.core.http_client import AioHttpClient
@@ -264,7 +267,7 @@ class TestSignalHandlerGracefulShutdown:
 
             sys.path.insert(0, sys.argv[2])
 
-            from evalscope.perf.arguments import Arguments
+            from evalscope.perf.arguments import Arguments, add_argument
             import evalscope.perf.main as perf_main
 
             args = Arguments(model='test-model', api='openai', number=1, parallel=1, rate=-1)
@@ -362,9 +365,12 @@ class LocalOpenAIServer:
             },
         })
 
+    def add_routes(self, app: web.Application) -> None:
+        app.router.add_post('/v1/chat/completions', self.handle)
+
     async def start(self) -> int:
         app = web.Application()
-        app.router.add_post('/v1/chat/completions', self.handle)
+        self.add_routes(app)
         self.runner = web.AppRunner(app)
         await self.runner.setup()
         site = web.TCPSite(self.runner, '127.0.0.1', 0)
@@ -404,3 +410,150 @@ def test_local_benchmarks_run_sequentially_and_concurrently(tmp_path) -> None:
             await server.close()
 
     assert asyncio.run(run()) == 8
+
+
+class LocalExporterServer(LocalOpenAIServer):
+
+    def __init__(self, enabled: bool) -> None:
+        super().__init__()
+        self.enabled = enabled
+        self.request_started = asyncio.Event()
+        self.release_request = asyncio.Event()
+        self.third_scrape_started = asyncio.Event()
+        self.release_scrape = asyncio.Event()
+        self.scrape_count = 0
+
+    def add_routes(self, app: web.Application) -> None:
+        super().add_routes(app)
+        app.router.add_get('/metrics', self.handle_metrics)
+
+    async def handle(self, request: web.Request) -> web.Response:
+        self.request_started.set()
+        if self.enabled:
+            await self.release_request.wait()
+        return await super().handle(request)
+
+    async def handle_metrics(self, request: web.Request) -> web.Response:
+        self.scrape_count += 1
+        if self.scrape_count == 1:
+            await self.request_started.wait()
+            raise web.HTTPServiceUnavailable()
+        if self.scrape_count == 2:
+            return web.Response(
+                text=(
+                    '# TYPE gpu_utilization gauge\n'
+                    'gpu_utilization{device="0"} 42 1700000000123\n'
+                    'gpu_utilization{device="1"} 84\n'
+                    '# TYPE processed_requests counter\n'
+                    'processed_requests 2\n'
+                    'unselected_metric 1\n'
+                )
+            )
+        self.third_scrape_started.set()
+        await self.release_scrape.wait()
+        return web.Response(text='')
+
+
+async def _run_exporter_benchmark(tmp_path: Path, *, enabled: bool = True, cancel: bool = False) -> Arguments:
+    server = LocalExporterServer(enabled)
+    port = await server.start()
+    try:
+        parser = argparse.ArgumentParser()
+        add_argument(parser)
+        argv = [
+            '--model', 'test-model', '--url', f'http://127.0.0.1:{port}/v1/chat/completions',
+            '--prompt', 'hello', '--number', '1', '--warmup-num', '0', '--no-test-connection', '--no-stream',
+            '--outputs-dir', str(tmp_path),
+        ]
+        if enabled:
+            config = tmp_path / 'monitor.json'
+            config.write_text(json.dumps({
+                'endpoint': f'http://127.0.0.1:{port}/metrics',
+                'interval_seconds': 0.01,
+                'timeout_seconds': 60,
+                'metrics': ['gpu_utilization', 'processed_requests'],
+            }), encoding='utf-8')
+            argv.extend(['--monitor', f'@{config}'])
+        args = Arguments.from_args(parser.parse_args(argv))
+        # The run dispatcher assigns the current sweep values before calling the benchmark.
+        args.number = args.number[0]
+        args.parallel = args.parallel[0]
+        args.rate = args.rate[0]
+        async with asyncio.timeout(5):
+            if not enabled:
+                await run_benchmark(args)
+                assert server.scrape_count == 0
+                return args
+
+            task = asyncio.create_task(run_benchmark(args))
+            third_scrape = asyncio.create_task(server.third_scrape_started.wait())
+            try:
+                # Starting a third scrape guarantees the first two have been written.
+                done, _ = await asyncio.wait((task, third_scrape), return_when=asyncio.FIRST_COMPLETED)
+                if task in done:
+                    await task
+                    pytest.fail('Benchmark finished before the third scrape.')
+                if cancel:
+                    with pytest.raises(asyncio.CancelledError):
+                        task.cancel()
+                        await task
+                else:
+                    server.release_request.set()
+                    await task
+            finally:
+                task.cancel()
+                third_scrape.cancel()
+                await asyncio.gather(task, third_scrape, return_exceptions=True)
+        return args
+    finally:
+        server.release_request.set()
+        server.release_scrape.set()
+        await server.close()
+
+
+def test_exporter_samples_align_with_native_perf_requests(tmp_path: Path) -> None:
+    args = asyncio.run(_run_exporter_benchmark(tmp_path))
+    artifact = tmp_path / 'monitor.jsonl'
+    header, gap, scrape = map(json.loads, artifact.read_text(encoding='utf-8').splitlines())
+    assert header['schema_version'] == 1
+    assert args.monitor is not None
+    assert header['endpoint'] == str(args.monitor.endpoint)
+    assert gap['status'] == 'error'
+    assert gap['error'] == 'HTTP 503'
+    assert gap['samples'] == []
+    assert scrape['status'] == 'ok'
+    assert scrape['samples'] == [
+        {
+            'family': 'gpu_utilization', 'type': 'gauge', 'name': 'gpu_utilization',
+            'labels': {'device': '0'}, 'value': 42, 'exporter_unix_seconds': 1700000000.123,
+        },
+        {
+            'family': 'gpu_utilization', 'type': 'gauge', 'name': 'gpu_utilization',
+            'labels': {'device': '1'}, 'value': 84, 'exporter_unix_seconds': None,
+        },
+        {
+            'family': 'processed_requests', 'type': 'counter', 'name': 'processed_requests',
+            'labels': {}, 'value': 2, 'exporter_unix_seconds': None,
+        },
+    ]
+
+    with sqlite3.connect(tmp_path / 'benchmark_data.db') as connection:
+        start, end = connection.execute(
+            'SELECT start_time, completed_time FROM result WHERE success = 1'
+        ).fetchone()
+    scrape_time = header['anchor_monotonic_seconds'] + (scrape['unix_seconds'] - header['anchor_unix_seconds'])
+    assert start < scrape_time < end
+    assert scrape_time == pytest.approx(scrape['monotonic_seconds'], rel=0, abs=1e-6)
+    timeline = json.loads((tmp_path / 'workload_timeline.json').read_text(encoding='utf-8'))
+    assert 0 < scrape_time - timeline['wall_start'] < timeline['points'][0]['t']
+
+
+def test_disabled_monitor_creates_no_artifact(tmp_path: Path) -> None:
+    asyncio.run(_run_exporter_benchmark(tmp_path, enabled=False))
+    assert not (tmp_path / 'monitor.jsonl').exists()
+
+
+def test_monitor_cancellation_preserves_completed_scrapes(tmp_path: Path) -> None:
+    asyncio.run(_run_exporter_benchmark(tmp_path, cancel=True))
+    lines = (tmp_path / 'monitor.jsonl').read_text(encoding='utf-8').splitlines()
+    assert [json.loads(line)['status'] for line in lines[1:]] == ['error', 'ok']

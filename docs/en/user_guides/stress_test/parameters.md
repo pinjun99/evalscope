@@ -315,6 +315,33 @@ When benchmarking a `chat/completions` endpoint, `--apply-chat-template` is on b
 
 Two things to watch out for: without `--tokenizer-path`, `--min-prompt-length` / `--max-prompt-length` filter by characters instead of tokens; and borrowing another model's tokenizer does not fail, but a mismatched vocabulary silently distorts token counts.
 
+## Exporter monitoring
+
+Pass `--monitor @monitor.json` (or an inline JSON object) to sample one Prometheus exporter during each native single-turn or multi-turn perf sub-run. Python callers can pass the same settings as `Arguments(monitor={...}, ...)` or construct a `MonitorConfig`. CLI runs without `--monitor` leave monitoring disabled. AgentX rejects this option.
+
+```json
+{
+  "endpoint": "http://127.0.0.1:8000/metrics",
+  "interval_seconds": 1,
+  "timeout_seconds": 2,
+  "metrics": ["vllm:num_requests_running", "vllm:kv_cache_usage_perc"]
+}
+```
+
+The endpoint must serve Prometheus text exposition 0.0.4 over HTTP(S) with a `text/plain` content type. The collector supports counters, gauges, summaries, histograms and untyped samples. It collects histogram buckets and summary quantiles as individual series. The optional `metrics` list matches exact family or sample names. An empty or omitted list keeps all series. Both time settings must be finite and positive. The defaults are 1 second between scrape starts and a 2-second HTTP timeout. Scrapes run serially. Collection starts after inference connection probes and includes warmup and measured traffic.
+
+Each monitored sub-run writes `monitor.jsonl` beside `benchmark_data.db`. The first JSON line has `schema_version` (currently 1), `endpoint`, `anchor_unix_seconds` and `anchor_monotonic_seconds`. Subsequent lines contain one scrape each.
+
+| Field | Meaning |
+|-------|---------|
+| `status`, `error` | `ok` with a null error, or `error` with a failure description |
+| `monotonic_seconds`, `unix_seconds` | Local time at response receipt or failure, in seconds on the perf and anchored Unix clocks |
+| `samples` | Array with `family`, `type`, `name`, `labels`, `value` and `exporter_unix_seconds` for each selected sample |
+
+Use `endpoint`, sample `name` and the full label set as the series identity. Values are numeric, with non-finite values represented by the strings `"nan"`, `"inf"` and `"-inf"`. `exporter_unix_seconds` is the exporter-provided timestamp converted from milliseconds to seconds, or null if absent. A failed scrape has an empty sample array and leaves a gap. A successful scrape can also be empty when no selectors match. Completed lines are flushed as collection proceeds, so cancellation preserves completed scrapes. A scrape still in flight at shutdown can be absent.
+
+Compare `monotonic_seconds` directly to `result.start_time` and `result.completed_time` in SQLite. To put a scrape on the cumulative token plot's time axis, subtract `workload_timeline.json`'s `wall_start` from `monotonic_seconds` and compare with point `t`. To express a request timestamp in anchored Unix seconds, use `anchor_unix_seconds + (request_time - anchor_monotonic_seconds)`. Use the local scrape clock for these joins. Exporter timestamps follow the exporter's clock. The scrape stream has no explicit phase markers, and warmup and measured requests can overlap. Metrics from a shared exporter can include unrelated workloads, so time alignment alone cannot attribute a change to this benchmark.
+
 ## Output
 
 | Parameter | Type | Description | Default |

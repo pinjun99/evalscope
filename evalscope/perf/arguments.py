@@ -3,10 +3,11 @@ import json
 import math
 import os
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlsplit
 
-from pydantic import Field, PrivateAttr, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, PrivateAttr, SecretStr, field_validator, model_validator
 
 from evalscope.constants import DEFAULT_WORK_DIR, VisualizerType
 from evalscope.perf.multi_turn_args import IntOrRange, MultiTurnArgs
@@ -53,6 +54,29 @@ def _as_list_if_scalar(value: Any) -> Any:
 
 def _at_least_one(value: int) -> int:
     return max(value, 1) if value <= 0 else value
+
+
+class MonitorConfig(BaseArgument):
+    """Configure the Prometheus exporter sampled during one native perf sub-run."""
+
+    endpoint: AnyHttpUrl
+    interval_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
+    timeout_seconds: float = Field(default=2.0, gt=0, allow_inf_nan=False)
+    metrics: list[str] = Field(default_factory=list)
+
+    @field_validator('endpoint')
+    @classmethod
+    def _validate_endpoint(cls, endpoint: AnyHttpUrl) -> AnyHttpUrl:
+        if endpoint.username is not None or endpoint.password is not None or endpoint.fragment is not None:
+            raise ValueError('Exporter endpoint must not contain user credentials or a URL fragment.')
+        return endpoint
+
+    @field_validator('metrics')
+    @classmethod
+    def _validate_metrics(cls, metrics: list[str]) -> list[str]:
+        if any(not name or any(character.isspace() for character in name) for name in metrics):
+            raise ValueError('Metric selectors must be non-empty names without whitespace.')
+        return metrics
 
 
 class Arguments(BaseArgument):
@@ -282,6 +306,9 @@ class Arguments(BaseArgument):
     # Output settings
     outputs_dir: str = DEFAULT_WORK_DIR
     """Output directory."""
+
+    monitor: Optional[MonitorConfig] = None
+    """Optional Prometheus exporter monitoring for each native perf sub-run."""
 
     no_timestamp: bool = False
     """Whether to disable timestamp in output directory."""
@@ -548,10 +575,24 @@ class Arguments(BaseArgument):
             return None
         return parse_agentx_scenario(value)
 
+    @field_validator('monitor', mode='before')
+    @classmethod
+    def _parse_monitor(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            if value.startswith('@'):
+                try:
+                    value = Path(value[1:]).read_text(encoding='utf-8')
+                except (OSError, ValueError) as exc:
+                    raise ValueError(f'Could not read --monitor configuration file: {exc}') from exc
+            return MonitorConfig.model_validate_json(value)
+        return value
+
     # --- Model validator (cross-field logic) ---
 
     @model_validator(mode='after')
     def _post_init(self) -> 'Arguments':
+        if self.monitor is not None and self.scenario is not None:
+            raise ValueError('--monitor is supported only for native perf runs.')
         if self.exclude_warmup_overlap and (self.open_loop or self.multi_turn or self.scenario):
             raise ValueError('--exclude-warmup-overlap requires single-turn closed-loop perf.')
         if self.prefix_count > 1:
@@ -882,6 +923,7 @@ def _add_connection_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_performance_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument('--monitor', help='Prometheus exporter configuration as a JSON object or @path/to/monitor.json.')
     parser.add_argument(
         '--scenario',
         type=str,
