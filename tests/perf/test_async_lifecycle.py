@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, AsyncIterator, Dict, List, Tuple
@@ -15,7 +16,7 @@ from aiohttp import web
 import evalscope.perf.main as perf_main
 from evalscope.perf.arguments import Arguments, add_argument
 from evalscope.perf.benchmark import run_benchmark
-from evalscope.perf.core import pipeline
+from evalscope.perf.core import monitor, pipeline
 from evalscope.perf.core.http_client import AioHttpClient
 from evalscope.perf.core.strategies.closed_loop import ClosedLoopStrategy
 from evalscope.perf.core.strategies.multi_turn import MultiTurnStrategy
@@ -414,9 +415,10 @@ def test_local_benchmarks_run_sequentially_and_concurrently(tmp_path) -> None:
 
 class LocalExporterServer(LocalOpenAIServer):
 
-    def __init__(self, enabled: bool) -> None:
+    def __init__(self, enabled: bool, failure: str) -> None:
         super().__init__()
         self.enabled = enabled
+        self.failure = failure
         self.request_started = asyncio.Event()
         self.release_request = asyncio.Event()
         self.third_scrape_started = asyncio.Event()
@@ -434,9 +436,18 @@ class LocalExporterServer(LocalOpenAIServer):
         return await super().handle(request)
 
     async def handle_metrics(self, request: web.Request) -> web.Response:
+        assert request.query['token'] == 'test-exporter-secret'
         self.scrape_count += 1
         if self.scrape_count == 1:
             await self.request_started.wait()
+            if self.failure == 'content-length':
+                return web.Response(text='x' * 513)
+            if self.failure == 'chunked':
+                response = web.StreamResponse(headers={'Content-Type': 'text/plain'})
+                await response.prepare(request)
+                await response.write(b'x' * 256)
+                await response.write(b'x' * 257)
+                return response
             raise web.HTTPServiceUnavailable()
         if self.scrape_count == 2:
             return web.Response(
@@ -454,8 +465,10 @@ class LocalExporterServer(LocalOpenAIServer):
         return web.Response(text='')
 
 
-async def _run_exporter_benchmark(tmp_path: Path, *, enabled: bool = True, cancel: bool = False) -> Arguments:
-    server = LocalExporterServer(enabled)
+async def _run_exporter_benchmark(
+    tmp_path: Path, *, enabled: bool = True, cancel: bool = False, failure: str = 'http'
+) -> Arguments:
+    server = LocalExporterServer(enabled, failure)
     port = await server.start()
     try:
         parser = argparse.ArgumentParser()
@@ -468,7 +481,7 @@ async def _run_exporter_benchmark(tmp_path: Path, *, enabled: bool = True, cance
         if enabled:
             config = tmp_path / 'monitor.json'
             config.write_text(json.dumps({
-                'endpoint': f'http://127.0.0.1:{port}/metrics',
+                'endpoint': f'http://127.0.0.1:{port}/metrics?token=test-exporter-secret',
                 'interval_seconds': 0.01,
                 'timeout_seconds': 60,
                 'metrics': ['gpu_utilization', 'processed_requests'],
@@ -511,15 +524,40 @@ async def _run_exporter_benchmark(tmp_path: Path, *, enabled: bool = True, cance
         await server.close()
 
 
-def test_exporter_samples_align_with_native_perf_requests(tmp_path: Path) -> None:
-    args = asyncio.run(_run_exporter_benchmark(tmp_path))
+@pytest.mark.parametrize(
+    ('failure', 'error'), [('http', 'HTTP 503'), ('content-length', 'Response exceeds 512 bytes'),
+                           ('chunked', 'Response exceeds 512 bytes')]
+)
+def test_exporter_samples_align_with_native_perf_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str, error: str
+) -> None:
+    benchmark_thread = threading.get_ident()
+    parse = monitor._parse_samples
+    write = monitor._write_line
+
+    def parse_off_loop(body: str, names: set[str]) -> list[dict[str, object]]:
+        assert threading.get_ident() != benchmark_thread
+        return parse(body, names)
+
+    def write_off_loop(path: Path, mode: str, record: dict[str, object]) -> None:
+        assert threading.get_ident() != benchmark_thread
+        write(path, mode, record)
+
+    monkeypatch.setattr(monitor, '_MAX_SCRAPE_BYTES', 512)
+    monkeypatch.setattr(monitor, '_parse_samples', parse_off_loop)
+    monkeypatch.setattr(monitor, '_write_line', write_off_loop)
+    args = asyncio.run(_run_exporter_benchmark(tmp_path, failure=failure))
     artifact = tmp_path / 'monitor.jsonl'
     header, gap, scrape = map(json.loads, artifact.read_text(encoding='utf-8').splitlines())
     assert header['schema_version'] == 1
     assert args.monitor is not None
-    assert header['endpoint'] == str(args.monitor.endpoint)
+    assert args.monitor.endpoint.query == 'token=test-exporter-secret'
+    endpoint = str(args.monitor.endpoint).split('?')[0]
+    assert header['endpoint'] == endpoint
+    assert json.loads((tmp_path / 'benchmark_args.json').read_text(encoding='utf-8'))['monitor']['endpoint'] == endpoint
+    assert json.loads(str(args))['monitor']['endpoint'] == endpoint
     assert gap['status'] == 'error'
-    assert gap['error'] == 'HTTP 503'
+    assert gap['error'] == error
     assert gap['samples'] == []
     assert scrape['status'] == 'ok'
     assert scrape['samples'] == [

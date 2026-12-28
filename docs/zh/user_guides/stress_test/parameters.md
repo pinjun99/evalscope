@@ -328,9 +328,9 @@ trace 文件为 JSONL，每行一条请求记录：
 }
 ```
 
-端点须通过 HTTP(S) 提供 Prometheus 0.0.4 文本格式，响应类型为 `text/plain`。采集器支持 counter、gauge、summary、histogram 和 untyped 样本，其中直方图各桶和摘要各分位数分别作为独立序列保留。可选的 `metrics` 列表精确匹配指标族名或样本名，留空或省略时采集全部序列。两个时间参数均须为有限正数。默认采集开始间隔为 1 秒，HTTP 超时为 2 秒。采集按顺序执行，在推理连接探测之后开始，覆盖预热和正式测量流量。
+端点须通过 HTTP(S) 提供未压缩的 Prometheus 0.0.4 文本格式，响应类型为 `text/plain`。超过 1 MiB 的响应会记为采集失败。采集器支持 counter、gauge、summary、histogram 和 untyped 样本，其中直方图各桶和摘要各分位数分别作为独立序列保留。可选的 `metrics` 列表精确匹配指标族名或样本名，留空或省略时采集全部序列。两个时间参数均须为有限正数。默认采集开始间隔为 1 秒，HTTP 超时为 2 秒。采集按顺序执行，在推理连接探测之后开始，覆盖预热和正式测量流量。
 
-每个启用监控的子运行在 `benchmark_data.db` 同目录下写入 `monitor.jsonl`。第一行 JSON 包含 `schema_version`（当前为 1）、`endpoint`、`anchor_unix_seconds` 和 `anchor_monotonic_seconds`。此后每行记录一次采集。
+每个启用监控的子运行在 `benchmark_data.db` 同目录下写入 `monitor.jsonl`。第一行 JSON 包含 `schema_version`（当前为 1）、`endpoint`、`anchor_unix_seconds` 和 `anchor_monotonic_seconds`。保存和记录到日志的端点地址会省略 URL 凭据、查询参数和片段。此后每行记录一次采集。
 
 | 字段 | 含义 |
 |------|------|

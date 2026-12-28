@@ -328,9 +328,9 @@ Pass `--monitor @monitor.json` (or an inline JSON object) to sample one Promethe
 }
 ```
 
-The endpoint must serve Prometheus text exposition 0.0.4 over HTTP(S) with a `text/plain` content type. The collector supports counters, gauges, summaries, histograms and untyped samples. It collects histogram buckets and summary quantiles as individual series. The optional `metrics` list matches exact family or sample names. An empty or omitted list keeps all series. Both time settings must be finite and positive. The defaults are 1 second between scrape starts and a 2-second HTTP timeout. Scrapes run serially. Collection starts after inference connection probes and includes warmup and measured traffic.
+The endpoint must serve uncompressed Prometheus text exposition 0.0.4 over HTTP(S) with a `text/plain` content type. Responses larger than 1 MiB are recorded as failed scrapes. The collector supports counters, gauges, summaries, histograms and untyped samples. It collects histogram buckets and summary quantiles as individual series. The optional `metrics` list matches exact family or sample names. An empty or omitted list keeps all series. Both time settings must be finite and positive. The defaults are 1 second between scrape starts and a 2-second HTTP timeout. Scrapes run serially. Collection starts after inference connection probes and includes warmup and measured traffic.
 
-Each monitored sub-run writes `monitor.jsonl` beside `benchmark_data.db`. The first JSON line has `schema_version` (currently 1), `endpoint`, `anchor_unix_seconds` and `anchor_monotonic_seconds`. Subsequent lines contain one scrape each.
+Each monitored sub-run writes `monitor.jsonl` beside `benchmark_data.db`. The first JSON line has `schema_version` (currently 1), `endpoint`, `anchor_unix_seconds` and `anchor_monotonic_seconds`. The saved and logged endpoint omits URL credentials, query parameters and fragments. Subsequent lines contain one scrape each.
 
 | Field | Meaning |
 |-------|---------|

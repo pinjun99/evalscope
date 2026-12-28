@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 from urllib.parse import urlsplit
 
-from pydantic import AnyHttpUrl, Field, PrivateAttr, SecretStr, field_validator, model_validator
+from pydantic import AnyHttpUrl, Field, PrivateAttr, SecretStr, field_serializer, field_validator, model_validator
 
 from evalscope.constants import DEFAULT_WORK_DIR, VisualizerType
 from evalscope.perf.multi_turn_args import IntOrRange, MultiTurnArgs
@@ -59,7 +59,7 @@ def _at_least_one(value: int) -> int:
 class MonitorConfig(BaseArgument):
     """Configure the Prometheus exporter sampled during one native perf sub-run."""
 
-    endpoint: AnyHttpUrl
+    endpoint: AnyHttpUrl = Field(repr=False)
     interval_seconds: float = Field(default=1.0, gt=0, allow_inf_nan=False)
     timeout_seconds: float = Field(default=2.0, gt=0, allow_inf_nan=False)
     metrics: list[str] = Field(default_factory=list)
@@ -70,6 +70,16 @@ class MonitorConfig(BaseArgument):
         if endpoint.username is not None or endpoint.password is not None or endpoint.fragment is not None:
             raise ValueError('Exporter endpoint must not contain user credentials or a URL fragment.')
         return endpoint
+
+    @property
+    def endpoint_identity(self) -> str:
+        """Return the endpoint without credentials, query parameters or a fragment."""
+        url = urlsplit(str(self.endpoint))
+        return url._replace(netloc=url.netloc.rsplit('@', 1)[-1], query='', fragment='').geturl()
+
+    @field_serializer('endpoint', when_used='json')
+    def _serialize_endpoint(self, endpoint: AnyHttpUrl) -> str:
+        return self.endpoint_identity
 
     @field_validator('metrics')
     @classmethod
@@ -579,11 +589,6 @@ class Arguments(BaseArgument):
     @classmethod
     def _parse_monitor(cls, value: Any) -> Any:
         if isinstance(value, str):
-            if value.startswith('@'):
-                try:
-                    value = Path(value[1:]).read_text(encoding='utf-8')
-                except (OSError, ValueError) as exc:
-                    raise ValueError(f'Could not read --monitor configuration file: {exc}') from exc
             return MonitorConfig.model_validate_json(value)
         return value
 
@@ -884,6 +889,15 @@ class Arguments(BaseArgument):
         return self.model_dump(mode='json')
 
 
+def _read_monitor_argument(value: str) -> str:
+    if not value.startswith('@'):
+        return value
+    try:
+        return Path(value[1:]).read_text(encoding='utf-8')
+    except (OSError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(f'Could not read monitor configuration file: {exc}') from exc
+
+
 class ParseKVAction(argparse.Action):
     def __call__(self, parser, namespace, values, option_string=None):
         if not values:
@@ -923,7 +937,11 @@ def _add_connection_arguments(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_performance_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument('--monitor', help='Prometheus exporter configuration as a JSON object or @path/to/monitor.json.')
+    parser.add_argument(
+        '--monitor',
+        type=_read_monitor_argument,
+        help='Prometheus exporter configuration as a JSON object or @path/to/monitor.json.',
+    )
     parser.add_argument(
         '--scenario',
         type=str,

@@ -63,7 +63,7 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -e '.[dev,perf]'
+          pip install -e '.[dev,perf,service]'
 
       - name: Create .env file
         run: |
@@ -72,3 +72,7 @@ jobs:
       - name: Run perf test
         run: |
           python -m pytest tests/perf/test_sla_run_aggregation.py tests/perf/test_perf_basic.py::TestPerfBasic::test_multi_parallel_sweep -v -s -p no:warnings
+
+      - name: Run perf monitor tests
+        run: |
+          python -m pytest tests/perf/test_arguments_validation.py tests/perf/test_async_lifecycle.py tests/service/test_perf_monitor.py -v -s -p no:warnings
