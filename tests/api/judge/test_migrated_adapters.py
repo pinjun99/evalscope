@@ -1274,6 +1274,89 @@ def test_swe_atlas_qna_environment_failure_skips_judge_and_excludes() -> None:
     assert judge.calls == []
 
 
+def _oversearchqa_state(prediction: str, target: str, *, should_abstain: bool) -> TaskState:
+    sample = Sample(
+        id=0,
+        input='Who wrote Hamlet?',
+        target=target,
+        metadata={'id': 'sample-1', 'should_abstain': should_abstain, 'question': 'Who wrote Hamlet?'},
+    )
+    return TaskState(model='m', sample=sample, output=ModelOutput.from_content('m', prediction), completed=True)
+
+
+@pytest.mark.parametrize(
+    ('should_abstain', 'reply', 'expected'),
+    [
+        (False, '{"reasoning": "matches", "verdict": "A"}', {'answer_accuracy': 1.0, 'acc': 1.0}),
+        (False, '{"reasoning": "wrong", "verdict": "B"}', {'answer_accuracy': 0.0, 'acc': 0.0}),
+        (False, '{"reasoning": "abstained", "verdict": "C"}', {'answer_accuracy': 0.0, 'acc': 0.0}),
+        (True, '{"reasoning": "refused", "verdict": "Yes"}', {'abstention_accuracy': 1.0, 'acc': 1.0}),
+        (True, '{"reasoning": "answered", "verdict": "No"}', {'abstention_accuracy': 0.0, 'acc': 0.0}),
+    ],
+)
+def test_oversearchqa_judge_scores_answer_and_abstention(
+    should_abstain: bool, reply: str, expected: dict[str, float]
+) -> None:
+    adapter = get_benchmark(
+        'oversearchqa', TaskConfig(datasets=['oversearchqa'], judge={'models': [{'model_id': 'scripted'}]})
+    )
+    judge = ScriptedJudge([reply])
+    adapter.llm_judge = judge
+    scored = adapter.calculate_metrics(_oversearchqa_state('Shakespeare', 'Shakespeare', should_abstain=should_abstain))
+
+    assert len(judge.calls) == 1
+    prompt = '\n'.join(message.text for message in judge.calls[0])
+    assert 'single JSON object and no other text' in prompt
+    assert '"verdict"' in prompt
+    assert scored.score.status is ScoreStatus.SUCCESS
+    assert scored.score.value == expected
+
+
+@pytest.mark.parametrize('reply', ['not JSON', '{"verdict": "MAYBE"}', '[ERROR] judge transport unavailable'])
+@pytest.mark.parametrize('should_abstain', [False, True])
+def test_oversearchqa_judge_failures_exclude_the_sample(reply: str, should_abstain: bool) -> None:
+    adapter = get_benchmark(
+        'oversearchqa', TaskConfig(datasets=['oversearchqa'], judge={'models': [{'model_id': 'scripted'}]})
+    )
+    adapter.llm_judge = ScriptedJudge([reply])
+    scored = adapter.calculate_metrics(_oversearchqa_state('Shakespeare', 'Shakespeare', should_abstain=should_abstain))
+
+    assert scored.score.status is ScoreStatus.EXCLUDED
+    assert scored.score.value == {}
+    assert adapter.aggregate_scores([scored]) == []
+
+
+def test_oversearchqa_transport_error_excludes_the_sample() -> None:
+    adapter = get_benchmark(
+        'oversearchqa', TaskConfig(datasets=['oversearchqa'], judge={'models': [{'model_id': 'scripted'}]})
+    )
+    adapter.llm_judge = TransportFailingJudge()
+    scored = adapter.calculate_metrics(_oversearchqa_state('Shakespeare', 'Shakespeare', should_abstain=False))
+
+    assert scored.score.status is ScoreStatus.EXCLUDED
+    assert scored.score.value == {}
+    assert scored.score.metadata['judge_attempts'][0]['status'] == 'transport_error'
+
+
+def test_oversearchqa_reports_separate_valid_counts() -> None:
+    adapter = get_benchmark(
+        'oversearchqa', TaskConfig(datasets=['oversearchqa'], judge={'models': [{'model_id': 'scripted'}]})
+    )
+    adapter.llm_judge = ScriptedJudge(['{"reasoning": "matches", "verdict": "A"}'])
+    answerable = adapter.calculate_metrics(_oversearchqa_state('Shakespeare', 'Shakespeare', should_abstain=False))
+    adapter.llm_judge = ScriptedJudge(['{"reasoning": "refused", "verdict": "Yes"}'])
+    unanswerable = adapter.calculate_metrics(_oversearchqa_state('I cannot say.', 'unknown', should_abstain=True))
+    adapter.llm_judge = ScriptedJudge(['not JSON'])
+    excluded = adapter.calculate_metrics(_oversearchqa_state('Shakespeare', 'Shakespeare', should_abstain=False))
+
+    aggregates = {item.metric_name: item for item in adapter.aggregate_scores([answerable, unanswerable, excluded])}
+    assert aggregates['answer_accuracy'].num == 1
+    assert aggregates['answer_accuracy'].score == 1.0
+    assert aggregates['abstention_accuracy'].num == 1
+    assert aggregates['abstention_accuracy'].score == 1.0
+    assert aggregates['accuracy'].num == 2
+
+
 def test_swe_atlas_qna_empty_rubric_skips_judge_and_excludes() -> None:
     adapter = make_swe_atlas_qna_adapter()
     judge = ScriptedJudge(['not JSON'])
