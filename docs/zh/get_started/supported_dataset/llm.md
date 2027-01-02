@@ -144,6 +144,7 @@
 | `ontonotes5` | [OntoNotes5](../../benchmarks/ontonotes5.md) | `Knowledge`, `NER` |
 | `open_decisions` | [OpenDecisions](../../benchmarks/open_decisions.md) | `Decision` |
 | `openai_mrcr` | [OpenAI MRCR](../../benchmarks/openai_mrcr.md) | `LongContext`, `Retrieval` |
+| `oversearchqa` | [OverSearchQA](../../benchmarks/oversearchqa.md) | `Knowledge`, `QA`, `Retrieval` |
 | `perspective_gap_prompt_writing` | [PerspectiveGap Prompt Writing](../../benchmarks/perspective_gap_prompt_writing.md) | `Agent`, `InstructionFollowing` |
 | `perspective_gap_role_assignment` | [PerspectiveGap Role Assignment](../../benchmarks/perspective_gap_role_assignment.md) | `Agent`, `InstructionFollowing` |
 | `piqa` | [PIQA](../../benchmarks/piqa.md) | `Commonsense`, `MCQ`, `Reasoning` |
@@ -334,6 +335,7 @@
 ../../benchmarks/ontonotes5.md
 ../../benchmarks/open_decisions.md
 ../../benchmarks/openai_mrcr.md
+../../benchmarks/oversearchqa.md
 ../../benchmarks/perspective_gap_prompt_writing.md
 ../../benchmarks/perspective_gap_role_assignment.md
 ../../benchmarks/piqa.md

@@ -227,6 +227,7 @@
  "openai_mrcr": "evalscope.benchmarks.openai_mrcr.openai_mrcr_adapter",
  "osworld_v2_1": "evalscope.benchmarks.osworld_v2_1.osworld_v2_1_adapter",
  "osworld_verified": "evalscope.benchmarks.osworld_verified.osworld_verified_adapter",
+ "oversearchqa": "evalscope.benchmarks.oversearchqa.oversearchqa_adapter",
  "perception_bench": "evalscope.benchmarks.perception_bench.perception_bench_adapter",
  "perspective_gap_prompt_writing": "evalscope.benchmarks.perspective_gap.perspective_gap_adapter",
  "perspective_gap_role_assignment": "evalscope.benchmarks.perspective_gap.perspective_gap_adapter",
